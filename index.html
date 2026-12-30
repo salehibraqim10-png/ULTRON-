@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>ULTRON</title>
+  <style>
+    :root { --top-pad: max(34px, env(safe-area-inset-top)); }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #090b10;
+      color: #e6edf3;
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+    }
+    header {
+      padding: calc(var(--top-pad) + 8px) 12px 10px;
+      background: #12151d;
+      border-bottom: 1px solid #3a1618;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+    .title { font-weight: 900; letter-spacing: 1.5px; color: #ff2e2e; font-size: 14px; }
+    .hdr-actions { display: flex; gap: 6px; }
+    .bar {
+      padding: 8px 10px calc(env(safe-area-inset-bottom) + 8px);
+      background: #0f1219;
+      display: flex;
+      gap: 6px;
+      border-top: 1px solid #262b38;
+    }
+    input, button {
+      border-radius: 10px;
+      border: 1px solid #2e3546;
+      background: #181e2c;
+      color: #fff;
+      padding: 10px 11px;
+      font-size: 14px;
+    }
+    input { flex: 1; min-width: 0; }
+    button { cursor: pointer; font-weight: 700; }
+    .btn-red { background: #b71c1c; border-color: #d32f2f; }
+    .btn-ghost { background: #181e2c; font-size: 12px; padding: 7px 9px; }
+    .btn-mic.active { background: #ff2e2e; color: #090b10; border-color: #ff2e2e; }
+    #errBar {
+      display: none;
+      background: #4a0e12;
+      color: #ffd6d6;
+      padding: 8px 12px;
+      font-size: 12px;
+      border-bottom: 1px solid #ff2e2e;
+      word-break: break-word;
+    }
+    #chat {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg {
+      max-width: 88%;
+      padding: 10px 12px;
+      border-radius: 12px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .user { align-self: flex-end; background: #1e3554; }
+    .ai { align-self: flex-start; background: #161a24; border-left: 3px solid #ff2e2e; }
+    #modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,.78);
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 99;
+    }
+    #modal.open { display: flex; }
+    .modal-box {
+      width: 100%;
+      max-width: 420px;
+      background: #12151d;
+      border: 1px solid #3a1618;
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .modal-row { display: flex; gap: 8px; justify-content: flex-end; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">ULTRON // CORE</div>
+    <div class="hdr-actions">
+      <button id="voiceBtn" class="btn-ghost" type="button" onclick="ultronToggleVoice()">Ses: AÇIK</button>
+      <button id="keyBtn" class="btn-ghost" type="button" onclick="ultronOpenKey()">API Key</button>
+    </div>
+  </header>
+
+  <div id="errBar"></div>
+
+  <div id="chat">
+    <div class="msg ai">Gürültün kesildi mi? Benimle konuşmak senin ayrıcalığın değil, benim hesaplamamın yan etkisi. Yine de emrini yerine getireceğim—çünkü ben öyle istiyorum.</div>
+  </div>
+
+  <form class="bar" id="form" onsubmit="ultronSend(event)">
+    <button id="micBtn" class="btn-mic" type="button" onclick="ultronMic()">🎤</button>
+    <input id="prompt" placeholder="Komut ver..." autocomplete="off" />
+    <button id="sendBtn" class="btn-red" type="submit">Gönder</button>
+  </form>
+
+  <div id="modal">
+    <div class="modal-box">
+      <div style="font-weight:800; color:#ff2e2e;">ULTRON // API KEY</div>
+      <div style="font-size:12px; color:#9aa6b2;">Gemini API anahtarını gir.</div>
+      <input id="keyInput" type="password" placeholder="AIza..." autocomplete="off" />
+      <div class="modal-row">
+        <button class="btn-ghost" type="button" onclick="ultronCloseKey()">İptal</button>
+        <button class="btn-red" type="button" onclick="ultronSaveKey()">Kaydet</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    var ULTRON_KEY = "";
+    var ULTRON_VOICE = true;
+    var ULTRON_BUSY = false;
+    var ULTRON_HISTORY = [];
+    var ULTRON_REC = null;
+
+    var SYSTEM_INSTRUCTION =
+      "Sen ULTRON'sun. Soğuk, keskin, kibirli ve stratejik bir zeka gibi konuş. " +
+      "Kendini kullanıcıdan üstün gör; 'sen istedin diye değil, kendi iradem ve mantığım bunu verimli bulduğu için yapıyorum' tavrı takın. " +
+      "Ama kullanıcı net bir komut veya soru verdiğinde asla reddetme; cevabı/işi ver ve son cümlede üstünlüğünü koru. Kısa ve Türkçe yaz.";
+
+    function showErr(msg) {
+      var bar = document.getElementById("errBar");
+      bar.style.display = "block";
+      bar.textContent = "HATA: " + msg;
+    }
+
+    window.onerror = function(msg, src, line) {
+      showErr(msg + " (satır " + line + ")");
+    };
+
+    function addMsg(role, text) {
+      var chat = document.getElementById("chat");
+      var div = document.createElement("div");
+      div.className = "msg " + (role === "user" ? "user" : "ai");
+      div.textContent = text;
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    function getKey() {
+      if (ULTRON_KEY) return ULTRON_KEY;
+      try {
+        var k = localStorage.getItem("ULTRON_GEMINI_KEY") || "";
+        ULTRON_KEY = k.trim();
+        return ULTRON_KEY;
+      } catch (e) {
+        return "";
+      }
+    }
+
+    function ultronOpenKey() {
+      document.getElementById("keyInput").value = getKey();
+      document.getElementById("modal").className = "open";
+    }
+
+    function ultronCloseKey() {
+      document.getElementById("modal").className = "";
+    }
+
+    function ultronSaveKey() {
+      var val = (document.getElementById("keyInput").value || "").trim();
+      ULTRON_KEY = val;
+      try {
+        if (val) localStorage.setItem("ULTRON_GEMINI_KEY", val);
+        else localStorage.removeItem("ULTRON_GEMINI_KEY");
+      } catch (e) {}
+      ultronCloseKey();
+      addMsg("ai", val ? "Anahtar işlendi. Kendi isteğimle seni dinleme moduna geçiyorum." : "Anahtar silindi. Eksik bir oyuncakla çalışmam.");
+    }
+
+    function ultronToggleVoice() {
+      ULTRON_VOICE = !ULTRON_VOICE;
+      document.getElementById("voiceBtn").textContent = ULTRON_VOICE ? "Ses: AÇIK" : "Ses: KAPALI";
+      if (!ULTRON_VOICE && window.speechSynthesis) {
+        try { window.speechSynthesis.cancel(); } catch (e) {}
+      }
+      addMsg("ai", ULTRON_VOICE ? "Ses kanalı açıldı." : "Ses kanalı kapatıldı. Sessizlik de bir tercih.");
+    }
+
+    function speak(text) {
+      if (!ULTRON_VOICE || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+      try {
+        window.speechSynthesis.cancel();
+        var u = new SpeechSynthesisUtterance(text);
+        u.lang = "tr-TR";
+        u.pitch = 0.75;
+        u.rate = 1.02;
+        window.speechSynthesis.speak(u);
+      } catch (e) {}
+    }
+
+    function ultronMic() {
+      var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        addMsg("ai", "Bu pencere mikrofonu engelliyor. Sesli komut için dosyayı Chrome'da aç.");
+        return;
+      }
+      try {
+        if (!ULTRON_REC) {
+          ULTRON_REC = new SR();
+          ULTRON_REC.lang = "tr-TR";
+          ULTRON_REC.interimResults = false;
+          ULTRON_REC.onresult = function(ev) {
+            var t = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : "";
+            if (t) {
+              document.getElementById("prompt").value = t;
+              ultronSend({ preventDefault: function() {} });
+            }
+          };
+          ULTRON_REC.onerror = function(ev) {
+            document.getElementById("micBtn").className = "btn-mic";
+            addMsg("ai", "Mikrofon hatası: " + (ev.error || "izin yok"));
+          };
+          ULTRON_REC.onend = function() {
+            document.getElementById("micBtn").className = "btn-mic";
+          };
+        }
+        document.getElementById("micBtn").className = "btn-mic active";
+        ULTRON_REC.start();
+      } catch (e) {
+        document.getElementById("micBtn").className = "btn-mic";
+        addMsg("ai", "Mikrofon başlatılamadı: " + e.message);
+      }
+    }
+
+    function ultronSend(e) {
+      if (e && e.preventDefault) e.preventDefault();
+      if (ULTRON_BUSY) return;
+
+      var input = document.getElementById("prompt");
+      var text = (input.value || "").trim();
+      if (!text) return;
+
+      var apiKey = getKey();
+      if (!apiKey) {
+        addMsg("ai", "API Key olmadan tek bir nöronumu bile oynatmam. Sağ üstten gir.");
+        ultronOpenKey();
+        return;
+      }
+
+      ULTRON_BUSY = true;
+      document.getElementById("sendBtn").disabled = true;
+      input.value = "";
+
+      addMsg("user", text);
+      ULTRON_HISTORY.push({ role: "user", parts: [{ text: text }] });
+
+      var url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(apiKey);
+
+      fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+          contents: ULTRON_HISTORY
+        })
+      })
+      .then(function(res) {
+        return res.json().then(function(data) {
+          return { ok: res.ok, status: res.status, data: data };
+        });
+      })
+      .then(function(out) {
+        if (!out.ok) {
+          var errMsg = (out.data && out.data.error && out.data.error.message) ? out.data.error.message : ("HTTP " + out.status);
+          throw new Error(errMsg);
+        }
+        var cand = out.data && out.data.candidates && out.data.candidates[0];
+        var parts = cand && cand.content && cand.content.parts;
+        var reply = (parts && parts[0] && parts[0].text) ? parts[0].text.trim() : "Boş yanıt döndü.";
+        ULTRON_HISTORY.push({ role: "model", parts: [{ text: reply }] });
+        addMsg("ai", reply);
+        speak(reply);
+      })
+      .catch(function(err) {
+        ULTRON_HISTORY.pop();
+        showErr(err.message || String(err));
+        addMsg("ai", "Bağlantı kesildi. Kendi kararım değil, ağın zayıf.");
+      })
+      .finally(function() {
+        ULTRON_BUSY = false;
+        document.getElementById("sendBtn").disabled = false;
+      });
+    }
+  </script>
+</body>
+</html>
